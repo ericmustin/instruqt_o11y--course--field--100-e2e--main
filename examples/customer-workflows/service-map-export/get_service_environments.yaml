@@ -1,0 +1,35 @@
+version: "1"
+name: get_service_environments
+enabled: true
+description: >
+  List APM service environments using an internal Kibana API. This workflow is intended as a
+  simple customer-facing artifact and relies on an unsupported internal endpoint whose response
+  shape may change across Kibana versions.
+tags:
+  - rca
+triggers:
+  - type: manual
+inputs:
+  - name: search_start_time
+    description: the start of the time window
+    type: string
+  - name: search_end_time
+    description: the end of the time window
+    type: string
+steps:
+  - name: get_service_environments
+    type: kibana.request
+    with:
+      method: GET
+      path: /internal/apm/environments?start={{ inputs.search_start_time }}&end={{ inputs.search_end_time }}
+      headers:
+        x-elastic-internal-origin: Kibana
+  - name: print_service_environments
+    type: console
+    with:
+      message: |
+        {% if steps.get_service_environments.output.environments %}
+        {{ steps.get_service_environments.output.environments | json: 2 }}
+        {% else %}
+        []
+        {% endif %}
