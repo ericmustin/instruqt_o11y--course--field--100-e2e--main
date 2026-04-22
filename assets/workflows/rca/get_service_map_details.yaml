@@ -1,0 +1,100 @@
+version: "1"
+name: get_service_map_details
+description: >
+  Fetch service map details from Kibana's internal APM service-map API for a given time range and
+  environment. This is a best-effort customer workflow built on an unsupported internal endpoint,
+  so response shape and availability may change across Kibana versions.
+enabled: true
+tags:
+  - rca
+triggers:
+  - type: manual
+inputs:
+  - name: search_start_time
+    description: the start of the time window
+    type: string
+  - name: search_end_time
+    description: the end of the time window
+    type: string
+  - name: service_environment
+    description: service environment to query, or ENVIRONMENT_ALL for all environments
+    default: ENVIRONMENT_ALL
+    type: string
+  - name: include_mermaid
+    description: whether to include a Mermaid topology diagram in the workflow output
+    default: true
+    type: boolean
+steps:
+  - name: get_service_map
+    type: kibana.request
+    with:
+      method: GET
+      path: /internal/apm/service-map?start={{ inputs.search_start_time }}&end={{ inputs.search_end_time }}&environment={{ inputs.service_environment | url_encode }}&serviceGroup=&kuery=
+      headers:
+        x-elastic-internal-origin: Kibana
+  - name: print_service_map_summary
+    type: console
+    with:
+      message: |
+        {
+          "warning": "Unsupported internal Kibana APM API; response shape may change across versions.",
+          "search_start_time": {{ inputs.search_start_time | json }},
+          "search_end_time": {{ inputs.search_end_time | json }},
+          "service_environment": {{ inputs.service_environment | json }},
+          "tracesCount": {% if steps.get_service_map.output.tracesCount %}{{ steps.get_service_map.output.tracesCount }}{% else %}0{% endif %},
+          "servicesDataCount": {% if steps.get_service_map.output.servicesData %}{{ steps.get_service_map.output.servicesData | size }}{% else %}0{% endif %},
+          "spansCount": {% if steps.get_service_map.output.spans %}{{ steps.get_service_map.output.spans | size }}{% else %}0{% endif %},
+          "includesMermaid": {{ inputs.include_mermaid | json }}
+        }
+  - name: maybe_print_mermaid_topology
+    type: if
+    condition: "${{ inputs.include_mermaid }}"
+    steps:
+      - name: print_mermaid_topology
+        type: console
+        with:
+          message: |
+            ```mermaid
+            flowchart LR
+            {% for span in steps.get_service_map.output.spans %}
+            {% if span.serviceName %}
+            {% assign source_id = span.serviceName | replace: "-", "_" | replace: ".", "_" | replace: "/", "_" | replace: " ", "_" | replace: ":", "_" %}
+            {% if span.destinationService and span.destinationService.serviceName %}
+            {% assign target_label = span.destinationService.serviceName %}
+            {% assign target_id = span.destinationService.serviceName | replace: "-", "_" | replace: ".", "_" | replace: "/", "_" | replace: " ", "_" | replace: ":", "_" %}
+            svc_{{ source_id }}["{{ span.serviceName }}"] --> svc_{{ target_id }}["{{ target_label }}"]
+            {% elsif span.spanDestinationServiceResource %}
+            {% assign target_label = span.spanDestinationServiceResource %}
+            {% assign target_id = span.spanDestinationServiceResource | replace: "-", "_" | replace: ".", "_" | replace: "/", "_" | replace: " ", "_" | replace: ":", "_" %}
+            svc_{{ source_id }}["{{ span.serviceName }}"] --> dep_{{ target_id }}["{{ target_label }}"]
+            {% endif %}
+            {% endif %}
+            {% endfor %}
+            ```
+  - name: print_services_data
+    type: console
+    with:
+      message: |
+        {% if steps.get_service_map.output.servicesData %}
+        {{ steps.get_service_map.output.servicesData | json: 2 }}
+        {% else %}
+        []
+        {% endif %}
+  - name: print_spans
+    type: console
+    with:
+      message: |
+        {% if steps.get_service_map.output.spans %}
+        {{ steps.get_service_map.output.spans | json: 2 }}
+        {% else %}
+        []
+        {% endif %}
+  - name: print_anomalies
+    type: console
+    with:
+      message: |
+        {% if steps.get_service_map.output.anomalies %}
+        {{ steps.get_service_map.output.anomalies | json: 2 }}
+        {% else %}
+        {}
+        {% endif %}
